@@ -1,4 +1,4 @@
-const C='my-book-v1';
+const C='my-book-v2';
 const F=['./','index.html','manifest.json','icon.png','apple-touch-icon.png'];
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(F)))});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(n=>n.startsWith('my-book-')&&n!==C).map(n=>caches.delete(n)))).then(()=>self.clients.claim())));

@@ -69,6 +69,21 @@ textarea.field{min-height:220px;resize:vertical;line-height:1.6}
 .photo{border:2px dashed #ffffff33;border-radius:14px;min-height:160px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:12px;text-align:center;color:var(--soft)}
 .photo img{max-width:100%;max-height:45vh;border-radius:10px}
 .row{display:flex;gap:10px;flex-wrap:wrap}
+.gallery{display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
+.gallery img{margin:0!important;cursor:zoom-in}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:10px;width:100%}
+.ph{position:relative}
+.ph img{width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:10px;display:block;max-height:none}
+.ph button{position:absolute;top:4px;width:34px;height:34px;border-radius:17px;border:0;background:#000a;color:#fff;font-size:18px;line-height:1}
+.ph .rm{right:4px}.ph .lf{left:4px}
+.ph .no{position:absolute;bottom:4px;left:6px;background:#000a;color:#fff;border-radius:8px;padding:0 6px;font-size:12px}
+.viewer{position:fixed;inset:0;background:#000;z-index:30;display:none;align-items:center;justify-content:center}
+.viewer.open{display:flex}
+.viewer img{max-width:100%;max-height:100%;object-fit:contain}
+.viewer .vb{position:absolute;width:48px;height:48px;border-radius:24px;border:0;background:#ffffff26;color:#fff;font-size:26px;line-height:1}
+.viewer .vx{top:calc(env(safe-area-inset-top) + 12px);right:12px}
+.viewer .vp{left:10px;top:50%}.viewer .vn{right:10px;top:50%}
+.viewer .vc{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 16px);left:0;right:0;text-align:center;color:#fff;font-size:15px}
 .settings p{color:var(--soft)}
 .settings .box{background:var(--card);border-radius:14px;padding:14px 16px;margin:12px 0}
 .toast{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);background:var(--gold);color:#1c2430;padding:10px 18px;border-radius:22px;font-weight:600;z-index:40;opacity:0;transition:opacity .25s;pointer-events:none}
@@ -88,10 +103,10 @@ textarea.field{min-height:220px;resize:vertical;line-height:1.6}
 
 <div class="sheet" id="editor"><div class="in">
  <div class="bar"><button class="btn" id="cancel">Cancel</button><h3 id="edTitle">New page</h3><button class="btn main" id="save">Save</button></div>
- <label>Picture</label>
- <div class="photo" id="photoBox"><span>No picture yet</span></div>
- <div class="row" style="margin-top:10px"><button class="btn" id="pick">Take or choose a picture</button><button class="btn danger" id="rmPhoto" style="display:none">Remove picture</button></div>
- <input type="file" id="file" accept="image/*" hidden>
+ <label>Pictures <span class="hint">(as many as you like)</span></label>
+ <div class="photo" id="photoBox"><span>No pictures yet</span></div>
+ <div class="row" style="margin-top:10px"><button class="btn" id="pick">Add pictures</button></div>
+ <input type="file" id="file" accept="image/*" multiple hidden>
  <label for="title">Title</label>
  <input class="field" id="title" placeholder="Give this page a name">
  <label for="desc">Description <span class="hint">(as long as you like)</span></label>
@@ -108,6 +123,7 @@ textarea.field{min-height:220px;resize:vertical;line-height:1.6}
  <div class="box"><b>Bring back a backup</b><p>Choose a backup file. Pages already in the book stay; pages from the file are added or updated.</p><button class="btn" id="imp">Open backup file</button><input type="file" id="impFile" accept=".json,application/json" hidden></div>
  <p id="stats"></p>
 </div></div>
+<div class="viewer" id="viewer"><img id="vimg" alt=""><button class="vb vx" id="vx" aria-label="Close">×</button><button class="vb vp" id="vp" aria-label="Previous picture">‹</button><button class="vb vn" id="vn" aria-label="Next picture">›</button><div class="vc" id="vc"></div></div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -119,12 +135,13 @@ function allPages(){return tx('readonly',function(s){return s.getAll()})}
 function putPage(p){return tx('readwrite',function(s){s.put(p)})}
 function delPage(id){return tx('readwrite',function(s){s.delete(id)})}
 
-var pages=[],shown=[],idx=0,view='book',q='',editing=null,newImg=undefined,urls={};
+var pages=[],shown=[],idx=0,view='book',q='',editing=null,edImgs=[],imgsChanged=false,urlMap=new Map();
 function $(i){return document.getElementById(i)}
 function esc(s){return String(s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function norm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ð/g,'d').replace(/þ/g,'th').replace(/æ/g,'ae').replace(/ø/g,'o')}
 function toast(m){var t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(function(){t.classList.remove('show')},2200)}
-function imgURL(p){if(!p.img)return '';if(!urls[p.id]||urls[p.id].b!==p.img){if(urls[p.id])URL.revokeObjectURL(urls[p.id].u);urls[p.id]={b:p.img,u:URL.createObjectURL(p.img)}}return urls[p.id].u}
+function imgsOf(p){return Array.isArray(p.imgs)?p.imgs.filter(Boolean):(p.img?[p.img]:[])}
+function bURL(b){if(!urlMap.has(b))urlMap.set(b,URL.createObjectURL(b));return urlMap.get(b)}
 function words(){return norm(q).split(/\s+/).filter(Boolean)}
 function matches(p,ws){var h=norm(p.title+' '+p.desc+' '+(p.tags||[]).join(' '));return ws.every(function(w){return h.indexOf(w)>=0})}
 function hl(text,ws){var t=esc(text);if(!ws.length)return t;
@@ -146,12 +163,13 @@ function render(){
  if(!pages.length){m.innerHTML='<div class="empty"><b>Your book is empty</b>Tap the gold + at the top to add your first page.</div>';return}
  if(!shown.length){m.innerHTML='<div class="empty"><b>Nothing found</b>No page has all of these words: '+esc(q)+'</div>';return}
  if(view==='list'){
-  m.innerHTML=(ws.length?'<p class="found">'+shown.length+' of '+pages.length+' pages found</p>':'')+'<div class="list">'+shown.map(function(p,i){var n=pages.indexOf(p)+1;return '<button class="item" data-i="'+i+'">'+(p.img?'<img class="th" alt="" src="'+imgURL(p)+'">':'<div class="noimg">✦</div>')+'<div class="t">'+hl(p.title||'Untitled',ws)+'</div><div class="s">'+hl(snippet(p.desc,ws),ws)+'</div><div class="n">Page '+n+'</div></button>'}).join('')+'</div>';
+  m.innerHTML=(ws.length?'<p class="found">'+shown.length+' of '+pages.length+' pages found</p>':'')+'<div class="list">'+shown.map(function(p,i){var n=pages.indexOf(p)+1;return '<button class="item" data-i="'+i+'">'+(p.imgs.length?'<img class="th" alt="" src="'+bURL(p.imgs[0])+'">':'<div class="noimg">✦</div>')+'<div class="t">'+hl(p.title||'Untitled',ws)+'</div><div class="s">'+hl(snippet(p.desc,ws),ws)+'</div><div class="n">Page '+n+(p.imgs.length>1?' · '+p.imgs.length+' pictures':'')+'</div></button>'}).join('')+'</div>';
   m.querySelectorAll('.item').forEach(function(b){b.onclick=function(){idx=+b.dataset.i;view='book';render();scrollTo(0,0)}});
   return}
  var p=shown[idx],n=pages.indexOf(p)+1;
- m.innerHTML='<article class="page">'+(p.img?'<img alt="" src="'+imgURL(p)+'">':'')+'<h2>'+hl(p.title||'Untitled',ws)+'</h2>'+((p.tags||[]).length?'<div class="tags">'+p.tags.map(function(t){return '<span>'+hl(t,ws)+'</span>'}).join('')+'</div>':'')+'<div class="desc">'+hl(p.desc||'',ws)+'</div><div class="meta">Page '+n+' · added '+fmt(p.created)+(p.updated&&p.updated-p.created>60000?' · changed '+fmt(p.updated):'')+'</div><div class="pageacts"><button class="btn" id="edit">Edit this page</button></div></article>';
+ m.innerHTML='<article class="page">'+(p.imgs.length?'<div class="gallery">'+p.imgs.map(function(b,k){return '<img alt="" data-k="'+k+'" src="'+bURL(b)+'">'}).join('')+'</div>':'')+'<h2>'+hl(p.title||'Untitled',ws)+'</h2>'+((p.tags||[]).length?'<div class="tags">'+p.tags.map(function(t){return '<span>'+hl(t,ws)+'</span>'}).join('')+'</div>':'')+'<div class="desc">'+hl(p.desc||'',ws)+'</div><div class="meta">Page '+n+' · added '+fmt(p.created)+(p.updated&&p.updated-p.created>60000?' · changed '+fmt(p.updated):'')+'</div><div class="pageacts"><button class="btn" id="edit">Edit this page</button></div></article>';
  $('edit').onclick=function(){openEditor(p)};
+ m.querySelectorAll('.gallery img').forEach(function(im){im.onclick=function(){openViewer(p.imgs,+im.dataset.k)}});
  $('count').textContent=(ws.length?'Found ':'Page ')+(idx+1)+' of '+shown.length;
  $('prev').disabled=idx===0;$('next').disabled=idx>=shown.length-1}
 function go(d){var j=idx+d;if(j<0||j>=shown.length)return;idx=j;render();scrollTo(0,0)}
@@ -167,42 +185,53 @@ document.addEventListener('keydown',function(e){if(e.target.tagName==='INPUT'||e
 // editor
 function growDesc(){var t=$('desc');t.style.height='auto';t.style.height=Math.max(220,t.scrollHeight+4)+'px'}
 $('desc').addEventListener('input',growDesc);
-function showPhoto(blob){var b=$('photoBox');if(blob){b.innerHTML='<img alt="" src="'+URL.createObjectURL(blob)+'">';$('rmPhoto').style.display=''}else{b.innerHTML='<span>No picture yet</span>';$('rmPhoto').style.display='none'}}
-function openEditor(p){editing=p||null;newImg=undefined;$('edTitle').textContent=p?'Edit page':'New page';$('title').value=p?p.title:'';$('desc').value=p?p.desc:'';$('tags').value=p?(p.tags||[]).join(', '):'';$('delWrap').style.display=p?'block':'none';showPhoto(p?p.img:null);$('editor').classList.add('open');$('editor').scrollTop=0;growDesc();document.body.style.overflow='hidden'}
+function showPhotos(){var b=$('photoBox');if(!edImgs.length){b.innerHTML='<span>No pictures yet</span>';return}
+ b.innerHTML='<div class="photos">'+edImgs.map(function(x,k){return '<div class="ph"><img alt="" src="'+bURL(x)+'">'+(k?'<button class="lf" data-k="'+k+'" aria-label="Move earlier">‹</button>':'')+'<button class="rm" data-k="'+k+'" aria-label="Remove picture">×</button><span class="no">'+(k+1)+'</span></div>'}).join('')+'</div>';
+ b.querySelectorAll('.rm').forEach(function(x){x.onclick=function(){if(!confirm('Remove picture '+(+x.dataset.k+1)+' from this page?'))return;edImgs.splice(+x.dataset.k,1);imgsChanged=true;showPhotos()}});
+ b.querySelectorAll('.lf').forEach(function(x){x.onclick=function(){var k=+x.dataset.k,t=edImgs[k];edImgs[k]=edImgs[k-1];edImgs[k-1]=t;imgsChanged=true;showPhotos()}})}
+function openEditor(p){editing=p||null;edImgs=p?p.imgs.slice():[];imgsChanged=false;$('edTitle').textContent=p?'Edit page':'New page';$('title').value=p?p.title:'';$('desc').value=p?p.desc:'';$('tags').value=p?(p.tags||[]).join(', '):'';$('delWrap').style.display=p?'block':'none';showPhotos();$('editor').classList.add('open');$('editor').scrollTop=0;growDesc();document.body.style.overflow='hidden'}
 function closeEditor(){$('editor').classList.remove('open');document.body.style.overflow='';editing=null}
 $('add').onclick=function(){openEditor(null)};
-$('cancel').onclick=function(){var p=editing,dirty=$('title').value!==(p?p.title:'')||$('desc').value!==(p?p.desc:'')||newImg!==undefined;if(dirty&&!confirm('Close without saving your changes?'))return;closeEditor()};
+$('cancel').onclick=function(){var p=editing,dirty=$('title').value!==(p?p.title:'')||$('desc').value!==(p?p.desc:'')||imgsChanged;if(dirty&&!confirm('Close without saving your changes?'))return;closeEditor()};
 $('pick').onclick=function(){$('file').click()};
-$('rmPhoto').onclick=function(){newImg=null;showPhoto(null)};
-$('file').onchange=function(){var f=this.files[0];this.value='';if(!f)return;shrink(f).then(function(b){newImg=b;showPhoto(b)}).catch(function(){toast('Could not read that picture')})};
+$('file').onchange=function(){var fs=Array.prototype.slice.call(this.files);this.value='';if(!fs.length)return;toast(fs.length>1?'Adding '+fs.length+' pictures…':'Adding picture…');var bad=0;
+ fs.reduce(function(pr,f){return pr.then(function(){return shrink(f).then(function(b){edImgs.push(b);imgsChanged=true;showPhotos()}).catch(function(){bad++})})},Promise.resolve()).then(function(){if(bad)toast(bad+' picture'+(bad>1?'s':'')+' could not be read')})};
 function shrink(file){return new Promise(function(ok,no){var u=URL.createObjectURL(file),im=new Image();im.onload=function(){var M=1600,w=im.naturalWidth,h=im.naturalHeight,k=Math.min(1,M/Math.max(w,h)),c=document.createElement('canvas');c.width=Math.round(w*k);c.height=Math.round(h*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(function(b){b?ok(b):no()},'image/jpeg',0.82)};im.onerror=function(){URL.revokeObjectURL(u);no()};im.src=u})}
 $('save').onclick=function(){
  var title=$('title').value.trim(),desc=$('desc').value.replace(/\s+$/,''),tags=$('tags').value.split(',').map(function(s){return s.trim()}).filter(Boolean),now=Date.now();
- var img=newImg!==undefined?newImg:(editing?editing.img:null);
- if(!title&&!desc&&!img){toast('Please add a name, a description or a picture');return}
- var p=editing?Object.assign({},editing,{title:title,desc:desc,tags:tags,img:img,updated:now}):{id:'p'+now.toString(36)+Math.random().toString(36).slice(2,7),title:title,desc:desc,tags:tags,img:img,created:now,updated:now};
+ var imgs=edImgs.slice();
+ if(!title&&!desc&&!imgs.length){toast('Please add a name, a description or a picture');return}
+ var p=editing?Object.assign({},editing,{title:title,desc:desc,tags:tags,imgs:imgs,updated:now}):{id:'p'+now.toString(36)+Math.random().toString(36).slice(2,7),title:title,desc:desc,tags:tags,imgs:imgs,created:now,updated:now};delete p.img;
  var wasNew=!editing;
  putPage(p).then(load).then(function(){closeEditor();q='';$('q').value='';view='book';filter();idx=Math.max(0,shown.findIndex(function(x){return x.id===p.id}));render();scrollTo(0,0);toast(wasNew?'Page added':'Page saved')}).catch(function(e){alert('Could not save: '+e)})};
 $('del').onclick=function(){if(!editing)return;if(!confirm('Delete the page "'+(editing.title||'Untitled')+'"? This cannot be undone.'))return;delPage(editing.id).then(load).then(function(){closeEditor();render();toast('Page deleted')})};
 
 // backup
-$('gear').onclick=function(){$('settings').classList.add('open');document.body.style.overflow='hidden';var pics=pages.filter(function(p){return p.img}).length;$('stats').textContent='Your book has '+pages.length+' page'+(pages.length===1?'':'s')+' and '+pics+' picture'+(pics===1?'':'s')+'.'};
+$('gear').onclick=function(){$('settings').classList.add('open');document.body.style.overflow='hidden';var pics=pages.reduce(function(a,p){return a+p.imgs.length},0);$('stats').textContent='Your book has '+pages.length+' page'+(pages.length===1?'':'s')+' and '+pics+' picture'+(pics===1?'':'s')+'.'};
 $('closeSet').onclick=function(){$('settings').classList.remove('open');document.body.style.overflow=''};
 function b64(blob){return new Promise(function(ok){var r=new FileReader();r.onload=function(){ok(r.result)};r.readAsDataURL(blob)})}
 function unb64(d){var a=d.split(','),mime=(a[0].match(/:(.*?);/)||[])[1]||'image/jpeg',s=atob(a[1]),u=new Uint8Array(s.length);for(var i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return new Blob([u],{type:mime})}
 $('exp').onclick=function(){
  if(!pages.length){toast('The book is empty');return}
- Promise.all(pages.map(function(p){return (p.img?b64(p.img):Promise.resolve(null)).then(function(d){return{id:p.id,title:p.title,desc:p.desc,tags:p.tags,created:p.created,updated:p.updated,img:d}})})).then(function(list){
-  var name='my-book-backup-'+new Date().toISOString().slice(0,10)+'.json',blob=new Blob([JSON.stringify({app:'my-book',version:1,saved:Date.now(),pages:list})],{type:'application/json'}),file;
+ Promise.all(pages.map(function(p){return Promise.all(p.imgs.map(b64)).then(function(d){return{id:p.id,title:p.title,desc:p.desc,tags:p.tags,created:p.created,updated:p.updated,imgs:d}})})).then(function(list){
+  var name='my-book-backup-'+new Date().toISOString().slice(0,10)+'.json',blob=new Blob([JSON.stringify({app:'my-book',version:2,saved:Date.now(),pages:list})],{type:'application/json'}),file;
   try{file=new File([blob],name,{type:'application/json'})}catch(e){}
   if(file&&navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file],title:'My Book backup'}).catch(function(){})}
   else{var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(function(){a.remove()},1000)}})};
 $('imp').onclick=function(){$('impFile').click()};
-$('impFile').onchange=function(){var f=this.files[0];this.value='';if(!f)return;f.text().then(function(t){var d=JSON.parse(t);if(!d||d.app!=='my-book'||!Array.isArray(d.pages))throw 0;var n=0;return d.pages.reduce(function(pr,x){return pr.then(function(){if(!x||!x.id)return;n++;return putPage({id:String(x.id),title:String(x.title||''),desc:String(x.desc||''),tags:Array.isArray(x.tags)?x.tags.map(String):[],created:+x.created||Date.now(),updated:+x.updated||Date.now(),img:x.img&&/^data:image\//.test(x.img)?unb64(x.img):null})})},Promise.resolve()).then(function(){return n})}).then(function(n){return load().then(function(){render();toast(n+' pages brought back')})}).catch(function(){alert('That file is not a My Book backup.')})};
+$('impFile').onchange=function(){var f=this.files[0];this.value='';if(!f)return;f.text().then(function(t){var d=JSON.parse(t);if(!d||d.app!=='my-book'||!Array.isArray(d.pages))throw 0;var n=0;return d.pages.reduce(function(pr,x){return pr.then(function(){if(!x||!x.id)return;n++;return putPage({id:String(x.id),title:String(x.title||''),desc:String(x.desc||''),tags:Array.isArray(x.tags)?x.tags.map(String):[],created:+x.created||Date.now(),updated:+x.updated||Date.now(),imgs:(Array.isArray(x.imgs)?x.imgs:(x.img?[x.img]:[])).filter(function(d){return typeof d==='string'&&/^data:image\//.test(d)}).map(unb64)})})},Promise.resolve()).then(function(){return n})}).then(function(n){return load().then(function(){render();toast(n+' pages brought back')})}).catch(function(){alert('That file is not a My Book backup.')})};
 
-function load(){return allPages().then(function(l){pages=l.sort(function(a,b){return a.created-b.created})})}
+function load(){return allPages().then(function(l){urlMap.forEach(function(u){URL.revokeObjectURL(u)});urlMap.clear();l.forEach(function(p){p.imgs=imgsOf(p);delete p.img});pages=l.sort(function(a,b){return a.created-b.created})})}
+// full-screen picture viewer
+var vList=[],vK=0;
+function showV(){$('vimg').src=bURL(vList[vK]);var many=vList.length>1;$('vp').style.display=many&&vK>0?'':'none';$('vn').style.display=many&&vK<vList.length-1?'':'none';$('vc').textContent=many?'Picture '+(vK+1)+' of '+vList.length:''}
+function openViewer(list,k){vList=list;vK=k;showV();$('viewer').classList.add('open')}
+function vGo(d){var j=vK+d;if(j>=0&&j<vList.length){vK=j;showV()}}
+$('vx').onclick=function(){$('viewer').classList.remove('open')};$('vp').onclick=function(){vGo(-1)};$('vn').onclick=function(){vGo(1)};
+var vx0=0;$('viewer').addEventListener('touchstart',function(e){vx0=e.touches[0].clientX},{passive:true});
+$('viewer').addEventListener('touchend',function(e){if(e.touches.length)return;var dx=e.changedTouches[0].clientX-vx0;if(Math.abs(dx)>60)vGo(dx<0?1:-1)},{passive:true});
 openDB().then(function(d){db=d;return load()}).then(render).catch(function(e){$('main').innerHTML='<div class="empty"><b>Could not open the book</b>'+esc(e)+'</div>'});
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(function(){});
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{scope:'./'});
+if('serviceWorker' in navigator){var hadSW=!!navigator.serviceWorker.controller,reloaded=false;navigator.serviceWorker.addEventListener('controllerchange',function(){if(hadSW&&!reloaded&&!$('editor').classList.contains('open')){reloaded=true;location.reload()}});navigator.serviceWorker.register('sw.js',{scope:'./'}).then(function(r){r.update()}).catch(function(){})}
 </script>
 </body></html>
