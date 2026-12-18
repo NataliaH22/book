@@ -30,6 +30,7 @@ h1{font:600 26px/1.1 Georgia,serif;margin:0;flex:1;color:var(--gold)}
 .plus{width:48px;height:48px;border-radius:24px;border:0;background:var(--gold);color:#1c2430;font-size:30px;line-height:1;font-weight:400}
 main{max-width:760px;margin:0 auto;padding:16px 16px calc(env(safe-area-inset-bottom) + 90px)}
 .empty{text-align:center;color:var(--soft);padding:60px 10px}
+.missing{border:1.5px dashed #ffffff40;border-radius:12px;padding:20px;text-align:center;color:var(--soft);font-size:15px;margin-bottom:10px}
 .empty b{display:block;font:600 22px Georgia,serif;color:var(--ink);margin-bottom:8px}
 /* book page */
 .page{background:var(--card);border-radius:18px;padding:18px;box-shadow:0 6px 24px #0005}
@@ -120,7 +121,7 @@ textarea.field{min-height:220px;resize:vertical;line-height:1.6}
  <div class="bar"><h3>Backup</h3><button class="btn main" id="closeSet">Done</button></div>
  <div class="box"><b>Your pages live only on this phone.</b><p>They are not online and nobody else can see them. If the phone is lost or the app is deleted, the pages are gone, so please save a backup now and then.</p></div>
  <div class="box"><b>Save a backup</b><p>Makes one file with all your pages and pictures. Save it to Files (iCloud Drive) or email it to yourself.</p><button class="btn main" id="exp">Save backup file</button></div>
- <div class="box"><b>Bring back a backup</b><p>Choose a backup file. Pages already in the book stay; pages from the file are added or updated.</p><button class="btn" id="imp">Open backup file</button><input type="file" id="impFile" accept=".json,application/json" hidden></div>
+ <div class="box"><b>Bring back a backup</b><p>Choose a backup file. Pages already in the book keep your newest text. If a page has lost its pictures, they come back from the file.</p><button class="btn" id="imp">Open backup file</button><input type="file" id="impFile" accept=".json,application/json" hidden></div>
  <p id="stats"></p>
 </div></div>
 <div class="viewer" id="viewer"><img id="vimg" alt=""><button class="vb vx" id="vx" aria-label="Close">×</button><button class="vb vp" id="vp" aria-label="Previous picture">‹</button><button class="vb vn" id="vn" aria-label="Next picture">›</button><div class="vc" id="vc"></div></div>
@@ -140,7 +141,13 @@ function $(i){return document.getElementById(i)}
 function esc(s){return String(s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function norm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ð/g,'d').replace(/þ/g,'th').replace(/æ/g,'ae').replace(/ø/g,'o')}
 function toast(m){var t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(function(){t.classList.remove('show')},2200)}
-function imgsOf(p){return Array.isArray(p.imgs)?p.imgs.filter(Boolean):(p.img?[p.img]:[])}
+function imgsOf(p){var raw=Array.isArray(p.imgs)?p.imgs:(p.img?[p.img]:[]);return raw.map(function(x){if(!x)return null;if(x instanceof Blob)return x;if(x.d)return new Blob([x.d],{type:x.t||'image/jpeg'});return null}).filter(Boolean)}
+function readBuf(b){return (b.arrayBuffer?b.arrayBuffer():new Promise(function(ok,no){var r=new FileReader();r.onload=function(){ok(r.result)};r.onerror=function(){no(r.error)};r.readAsArrayBuffer(b)}))}
+// copy each picture's bytes into memory before saving, so a save never depends on the old stored copy
+function toStored(b){return readBuf(b).then(function(d){return d&&d.byteLength?{t:b.type||'image/jpeg',d:d}:null},function(){return null})}
+function storeImgs(list){return Promise.all(list.map(toStored)).then(function(a){return a.filter(Boolean)})}
+var MISSING='<div class="missing">This picture could not be loaded</div>';
+function okImg(b){return b&&b.size>0}
 function bURL(b){if(!urlMap.has(b))urlMap.set(b,URL.createObjectURL(b));return urlMap.get(b)}
 function words(){return norm(q).split(/\s+/).filter(Boolean)}
 function matches(p,ws){var h=norm(p.title+' '+p.desc+' '+(p.tags||[]).join(' '));return ws.every(function(w){return h.indexOf(w)>=0})}
@@ -167,7 +174,7 @@ function render(){
   m.querySelectorAll('.item').forEach(function(b){b.onclick=function(){idx=+b.dataset.i;view='book';render();scrollTo(0,0)}});
   return}
  var p=shown[idx],n=pages.indexOf(p)+1;
- m.innerHTML='<article class="page">'+(p.imgs.length?'<div class="gallery">'+p.imgs.map(function(b,k){return '<img alt="" data-k="'+k+'" src="'+bURL(b)+'">'}).join('')+'</div>':'')+'<h2>'+hl(p.title||'Untitled',ws)+'</h2>'+((p.tags||[]).length?'<div class="tags">'+p.tags.map(function(t){return '<span>'+hl(t,ws)+'</span>'}).join('')+'</div>':'')+'<div class="desc">'+hl(p.desc||'',ws)+'</div><div class="meta">Page '+n+' · added '+fmt(p.created)+(p.updated&&p.updated-p.created>60000?' · changed '+fmt(p.updated):'')+'</div><div class="pageacts"><button class="btn" id="edit">Edit this page</button></div></article>';
+ m.innerHTML='<article class="page">'+(p.imgs.length?'<div class="gallery">'+p.imgs.map(function(b,k){return (okImg(b)?'<img alt="" data-k="'+k+'" src="'+bURL(b)+'" onerror="this.outerHTML=MISSING">':MISSING)}).join('')+'</div>':'')+'<h2>'+hl(p.title||'Untitled',ws)+'</h2>'+((p.tags||[]).length?'<div class="tags">'+p.tags.map(function(t){return '<span>'+hl(t,ws)+'</span>'}).join('')+'</div>':'')+'<div class="desc">'+hl(p.desc||'',ws)+'</div><div class="meta">Page '+n+' · added '+fmt(p.created)+(p.updated&&p.updated-p.created>60000?' · changed '+fmt(p.updated):'')+'</div><div class="pageacts"><button class="btn" id="edit">Edit this page</button></div></article>';
  $('edit').onclick=function(){openEditor(p)};
  m.querySelectorAll('.gallery img').forEach(function(im){im.onclick=function(){openViewer(p.imgs,+im.dataset.k)}});
  $('count').textContent=(ws.length?'Found ':'Page ')+(idx+1)+' of '+shown.length;
@@ -203,23 +210,36 @@ $('save').onclick=function(){
  if(!title&&!desc&&!imgs.length){toast('Please add a name, a description or a picture');return}
  var p=editing?Object.assign({},editing,{title:title,desc:desc,tags:tags,imgs:imgs,updated:now}):{id:'p'+now.toString(36)+Math.random().toString(36).slice(2,7),title:title,desc:desc,tags:tags,imgs:imgs,created:now,updated:now};delete p.img;
  var wasNew=!editing;
- putPage(p).then(load).then(function(){closeEditor();q='';$('q').value='';view='book';filter();idx=Math.max(0,shown.findIndex(function(x){return x.id===p.id}));render();scrollTo(0,0);toast(wasNew?'Page added':'Page saved')}).catch(function(e){alert('Could not save: '+e)})};
+ storeImgs(imgs).then(function(st){p.imgs=st;if(imgs.length&&st.length<imgs.length)toast('Some pictures could not be saved');return putPage(p)}).then(load).then(function(){closeEditor();q='';$('q').value='';view='book';filter();idx=Math.max(0,shown.findIndex(function(x){return x.id===p.id}));render();scrollTo(0,0);toast(wasNew?'Page added':'Page saved')}).catch(function(e){alert('Could not save: '+e)})};
 $('del').onclick=function(){if(!editing)return;if(!confirm('Delete the page "'+(editing.title||'Untitled')+'"? This cannot be undone.'))return;delPage(editing.id).then(load).then(function(){closeEditor();render();toast('Page deleted')})};
 
 // backup
 $('gear').onclick=function(){$('settings').classList.add('open');document.body.style.overflow='hidden';var pics=pages.reduce(function(a,p){return a+p.imgs.length},0);$('stats').textContent='Your book has '+pages.length+' page'+(pages.length===1?'':'s')+' and '+pics+' picture'+(pics===1?'':'s')+'.'};
 $('closeSet').onclick=function(){$('settings').classList.remove('open');document.body.style.overflow=''};
-function b64(blob){return new Promise(function(ok){var r=new FileReader();r.onload=function(){ok(r.result)};r.readAsDataURL(blob)})}
+function b64(blob){return new Promise(function(ok){if(!okImg(blob))return ok(null);var r=new FileReader();r.onload=function(){ok(r.result)};r.onerror=function(){ok(null)};r.readAsDataURL(blob)})}
 function unb64(d){var a=d.split(','),mime=(a[0].match(/:(.*?);/)||[])[1]||'image/jpeg',s=atob(a[1]),u=new Uint8Array(s.length);for(var i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return new Blob([u],{type:mime})}
 $('exp').onclick=function(){
  if(!pages.length){toast('The book is empty');return}
- Promise.all(pages.map(function(p){return Promise.all(p.imgs.map(b64)).then(function(d){return{id:p.id,title:p.title,desc:p.desc,tags:p.tags,created:p.created,updated:p.updated,imgs:d}})})).then(function(list){
+ Promise.all(pages.map(function(p){return Promise.all(p.imgs.map(b64)).then(function(d){d=d.filter(Boolean);return{id:p.id,title:p.title,desc:p.desc,tags:p.tags,created:p.created,updated:p.updated,imgs:d}})})).then(function(list){
   var name='my-book-backup-'+new Date().toISOString().slice(0,10)+'.json',blob=new Blob([JSON.stringify({app:'my-book',version:2,saved:Date.now(),pages:list})],{type:'application/json'}),file;
   try{file=new File([blob],name,{type:'application/json'})}catch(e){}
   if(file&&navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file],title:'My Book backup'}).catch(function(){})}
   else{var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(function(){a.remove()},1000)}})};
 $('imp').onclick=function(){$('impFile').click()};
-$('impFile').onchange=function(){var f=this.files[0];this.value='';if(!f)return;f.text().then(function(t){var d=JSON.parse(t);if(!d||d.app!=='my-book'||!Array.isArray(d.pages))throw 0;var n=0;return d.pages.reduce(function(pr,x){return pr.then(function(){if(!x||!x.id)return;n++;return putPage({id:String(x.id),title:String(x.title||''),desc:String(x.desc||''),tags:Array.isArray(x.tags)?x.tags.map(String):[],created:+x.created||Date.now(),updated:+x.updated||Date.now(),imgs:(Array.isArray(x.imgs)?x.imgs:(x.img?[x.img]:[])).filter(function(d){return typeof d==='string'&&/^data:image\//.test(d)}).map(unb64)})})},Promise.resolve()).then(function(){return n})}).then(function(n){return load().then(function(){render();toast(n+' pages brought back')})}).catch(function(){alert('That file is not a My Book backup.')})};
+$('impFile').onchange=function(){var f=this.files[0];this.value='';if(!f)return;var added=0,fixed=0,same=0;
+ f.text().then(function(t){var d=JSON.parse(t);if(!d||d.app!=='my-book'||!Array.isArray(d.pages))throw new Error('bad');
+  return d.pages.reduce(function(pr,x){return pr.then(function(){if(!x||!x.id)return;
+   var bk={id:String(x.id),title:String(x.title||''),desc:String(x.desc||''),tags:Array.isArray(x.tags)?x.tags.map(String):[],created:+x.created||Date.now(),updated:+x.updated||Date.now()};
+   var bkImgs=(Array.isArray(x.imgs)?x.imgs:(x.img?[x.img]:[])).filter(function(v){return typeof v==='string'&&/^data:image\//.test(v)}).map(unb64);
+   var cur=pages.filter(function(c){return c.id===bk.id})[0];
+   if(!cur)return storeImgs(bkImgs).then(function(st){bk.imgs=st;added++;return putPage(bk)});
+   // the page is already in the book: keep the newer text, and bring pictures back only if the page has none that work
+   return storeImgs(cur.imgs).then(function(curOk){
+    var useBk=bk.updated>(cur.updated||0),out=Object.assign({},useBk?bk:cur);delete out.img;
+    if(curOk.length){out.imgs=curOk;same++;return putPage(out)}
+    return storeImgs(bkImgs).then(function(st){out.imgs=st;if(st.length)fixed++;else same++;return putPage(out)})})})},Promise.resolve())})
+ .then(function(){return load().then(function(){render();var m=[];if(added)m.push(added+' page'+(added>1?'s':'')+' added');if(fixed)m.push(fixed+' page'+(fixed>1?'s':'')+' got pictures back');toast(m.length?m.join(', '):'Nothing new in that file')})})
+ .catch(function(e){alert(e&&e.message==='bad'?'That file is not a My Book backup.':'Could not open that file: '+e)})};
 
 function load(){return allPages().then(function(l){urlMap.forEach(function(u){URL.revokeObjectURL(u)});urlMap.clear();l.forEach(function(p){p.imgs=imgsOf(p);delete p.img});pages=l.sort(function(a,b){return a.created-b.created})})}
 // full-screen picture viewer
